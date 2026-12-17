@@ -89,3 +89,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.dsh\resta
 - **Uninstall**: remove/disable the plugin first, then run `restart-kit\uninstall.ps1`. Backups and logs stay in `restart-kit\`.
 
 MIT © fyx123fyx
+
+[![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
