@@ -1,0 +1,11 @@
+{
+  "meta": {
+    "title": "Client restart button",
+    "description": "Adds a one-click restart action to the sidebar footer. The whole Desktop client quits, an external guard relaunches it and the client opens on the default page.",
+    "detail": "docs/DETAIL.md"
+  },
+  "button": {
+    "label": "Restart client",
+    "busy": "Restarting client…"
+  }
+}

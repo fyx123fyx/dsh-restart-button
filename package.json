@@ -1,0 +1,59 @@
+{
+  "name": "dsh-restart-button",
+  "version": "1.0.0",
+  "description": "One-click client restart for DSH Desktop on Windows: backs up the current session, quits and relaunches the whole client on the default page.",
+  "license": "MIT",
+  "author": "fyx123fyx",
+  "homepage": "https://github.com/fyx123fyx/dsh-restart-button#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fyx123fyx/dsh-restart-button.git"
+  },
+  "bugs": {
+    "url": "https://github.com/fyx123fyx/dsh-restart-button/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "deepseek",
+    "restart",
+    "desktop",
+    "windows"
+  ],
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "kit",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check index.js && node --check client.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}
