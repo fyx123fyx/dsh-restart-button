@@ -493,13 +493,22 @@ function Invoke-PreciseKill {
   }
 }
 
-function Find-NewMainProcess([int[]]$oldProcessIds) {
+function Find-NewMainProcess([int[]]$oldProcessIds, [long]$notBeforeMs = 0) {
   $snapshot = Get-ProcessSnapshot
   $candidates = New-Object System.Collections.ArrayList
   foreach ($proc in $snapshot.Values) {
     if ($proc.name -ne $script:ClientExeName) { continue }
     if ($proc.pid -le 4) { continue }
     if ($oldProcessIds -contains $proc.pid) { continue }
+    # Only processes started after this relaunch attempt count. Another DSH Desktop instance that
+    # was already running must never be mistaken for our new main process.
+    if ($notBeforeMs -gt 0) {
+      if ($proc.started -eq $null -or $proc.started -eq '') { continue }
+      try {
+        $startedMs = [DateTimeOffset]::Parse([string]$proc.started, [Globalization.CultureInfo]::InvariantCulture).ToUnixTimeMilliseconds()
+      } catch { continue }
+      if ($startedMs -lt $notBeforeMs) { continue }
+    }
     if ($proc.cmd -ne '' -and $proc.cmd -ne $null) {
       if ($proc.cmd -match '--type=') { continue }
       if ($proc.cmd -match 'runner\.js') { continue }
@@ -511,7 +520,7 @@ function Find-NewMainProcess([int[]]$oldProcessIds) {
   return @($candidates | Sort-Object started)
 }
 
-function Wait-NewInstance([int[]]$oldProcessIds, [int]$timeoutSeconds) {
+function Wait-NewInstance([int[]]$oldProcessIds, [int]$timeoutSeconds, [long]$notBeforeMs = 0) {
   $deadline = (Now-Ms) + ($timeoutSeconds * 1000)
   $main = $null
   $ready = $null
@@ -519,7 +528,7 @@ function Wait-NewInstance([int[]]$oldProcessIds, [int]$timeoutSeconds) {
   $lastError = 'no new client process observed'
   while ((Now-Ms) -lt $deadline) {
     if ($main -eq $null) {
-      $found = @(Find-NewMainProcess -oldProcessIds $oldProcessIds)
+      $found = @(Find-NewMainProcess -oldProcessIds $oldProcessIds -notBeforeMs $notBeforeMs)
       if ($found.Count -gt 0) {
         $main = $found[0]
         Write-Log ('new main candidate pid=' + $main.pid + ' started=' + $main.started + ' ppid=' + $main.ppid)
@@ -548,10 +557,10 @@ function Wait-NewInstance([int[]]$oldProcessIds, [int]$timeoutSeconds) {
   return [pscustomobject]@{ ok = $false; main = $main; ready = $ready; probe = $probe; error = $lastError }
 }
 
-function Wait-NewMainProcess([int[]]$oldProcessIds, [int]$timeoutSeconds) {
+function Wait-NewMainProcess([int[]]$oldProcessIds, [int]$timeoutSeconds, [long]$notBeforeMs = 0) {
   $deadline = (Now-Ms) + ($timeoutSeconds * 1000)
   while ((Now-Ms) -lt $deadline) {
-    $found = @(Find-NewMainProcess -oldProcessIds $oldProcessIds)
+    $found = @(Find-NewMainProcess -oldProcessIds $oldProcessIds -notBeforeMs $notBeforeMs)
     if ($found.Count -gt 0) { return [pscustomobject]@{ ok = $true; main = $found[0]; error = $null } }
     Start-Sleep -Milliseconds 250
   }
@@ -897,16 +906,18 @@ function Invoke-Restart($stream, $request, [string]$requestId, [string]$remote) 
   # 8. Relaunch through the dedicated task, with one bounded retry and a circuit breaker.
   $attempts = @()
   $start = $null
+  $searchBaseMs = (Now-Ms) - 1500
   $launch1 = Start-ClientTask
-  $wait1 = Wait-NewInstance -oldProcessIds $oldPids -timeoutSeconds $script:ReadyTimeoutSeconds
+  $wait1 = Wait-NewInstance -oldProcessIds $oldPids -timeoutSeconds $script:ReadyTimeoutSeconds -notBeforeMs $searchBaseMs
   if (-not $wait1.ok) {
     Write-Log ('launch-1 failed nonce=' + $nonce + ' reason=' + $wait1.error)
     $attempts = @(Set-AttemptFailure -requestId $requestId -nonce $nonce -reason ('client did not become ready: ' + $wait1.error))
     if ($attempts.Count -lt 2) {
       Stop-FailedNewInstance $wait1
       Write-Log ('launch-2 retry nonce=' + $nonce)
+      $searchBaseMs = (Now-Ms) - 1500
       $launch2 = Start-ClientTask
-      $wait2 = Wait-NewInstance -oldProcessIds $oldPids -timeoutSeconds $script:ReadyTimeoutSeconds
+      $wait2 = Wait-NewInstance -oldProcessIds $oldPids -timeoutSeconds $script:ReadyTimeoutSeconds -notBeforeMs $searchBaseMs
       if ($wait2.ok) {
         $wait1 = $wait2
         $start = $launch2
@@ -924,8 +935,9 @@ function Invoke-Restart($stream, $request, [string]$requestId, [string]$remote) 
     Stop-FailedNewInstance $wait1
     $circuit = Enter-CircuitOpen -requestId $requestId -nonce $nonce -reason 'two startup failures inside 60 seconds' -failures $attempts
     $quarantine = Enter-SafeMode $stamp
+    $searchBaseMs = (Now-Ms) - 1500
     $safeStart = Start-ClientTask
-    $safeWait = Wait-NewMainProcess -oldProcessIds $oldPids -timeoutSeconds $script:ReadyTimeoutSeconds
+    $safeWait = Wait-NewMainProcess -oldProcessIds $oldPids -timeoutSeconds $script:ReadyTimeoutSeconds -notBeforeMs $searchBaseMs
     if (-not $safeWait.ok) {
       Write-Log ('safe-mode failed nonce=' + $nonce + ' reason=' + $safeWait.error)
       Write-FailureNote -requestId $requestId -nonce $nonce -reason ('safe mode did not start either: ' + $safeWait.error) -details ([pscustomobject]@{ attempts = $attempts; quarantine = $quarantine })
@@ -958,6 +970,7 @@ function Invoke-Restart($stream, $request, [string]$requestId, [string]$remote) 
     receivedAt = $script:ReceivedAt
     triggeredAtMs = $clickedAtMs
     triggeredAt = ([DateTimeOffset]::FromUnixTimeMilliseconds($clickedAtMs)).ToString('o')
+    graceful = $graceful
     gracefulAt = $graceful.startedAt
     gracefulResult = $graceful.result
     gracefulMs = $graceful.elapsedMs
